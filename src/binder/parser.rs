@@ -3395,6 +3395,35 @@ mod tests {
     }
 
     #[test]
+    async fn insert_default_values_binds_and_rejects_a_column_list() -> Result<(), DatabaseError> {
+        let mut db = DataBaseBuilder::path(".").build_in_memory().await?;
+        // `id` has no default, so DEFAULT VALUES must fail on it, and `v` must get its
+        // default when the column is omitted.
+        db.ddl("create table t (id int primary key default 1, v int default 7)")
+            .await?;
+        db.run("insert into t default values").await?.done().await?;
+        let mut iter = db.run("select id, v from t").await?;
+        let default_value = iter
+            .next_tuple(|_, row| row.get(1).cloned())
+            .await?
+            .flatten()
+            .expect("the inserted row must be readable");
+        assert_eq!(
+            default_value,
+            DataValue::Int32(7),
+            "the column default must be applied"
+        );
+        assert!(iter.next_tuple(|_, _| ()).await?.is_none());
+        // A column list with no source is not a valid statement: the parser refuses it
+        // before the binder's own "requires an empty column list" guard can run.
+        assert!(matches!(
+            db.run("insert into t (id) default values").await,
+            Err(DatabaseError::ParserSql(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
     async fn prepare_rejects_non_positional_parameters() -> Result<(), DatabaseError> {
         let db = DataBaseBuilder::path(".").build_in_memory().await?;
         for placeholder in ["$0", "$01", "$name"] {
